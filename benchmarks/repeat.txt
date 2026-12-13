@@ -1,0 +1,5 @@
+Darwin-25.2.0-arm64-arm-64bit-Mach-O | git version 2.50.1 (Apple Git-155)
+Median wall-clock time, 9 warm runs per command and size.
+repos  bash(ms)  rust-1(ms)  rust-par(ms)  bash/rust-par
+    1     20.26        9.31          9.27           2.18x
+   25    437.19      174.82         46.96           9.31x
