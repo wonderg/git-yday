@@ -2,6 +2,10 @@
 
 Show recent non-merge commits grouped by repository. Run from a repository root or point at a directory containing multiple projects.
 
+[![git yday lists three commits across two sample repositories, then filters the list to Mia’s two commits](docs/demo.gif)](https://github.com/wonderg/git-yday/releases/download/v0.1.0/git-yday.webm)
+
+[Download the 10-second demo (WebM, 1440 × 810)](https://github.com/wonderg/git-yday/releases/download/v0.1.0/git-yday.webm)
+
 ```sh
 git yday
 git yday ~/Code --since "2 days ago"
