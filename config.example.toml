@@ -1,0 +1,13 @@
+# git-yday uses the Git identity of each checkout unless you set author.
+# author = "all"
+week = "Mon-Fri"
+depth = 3
+# format = "text"
+# jobs = 8
+# silent = true
+# cache = true
+# native = true
+
+# [workspaces.work]
+# root = "~/Code"
+# author = "dev@example.org"

@@ -26,9 +26,11 @@ jobs:
       - run: rustup update stable --no-self-update
       - run: rustup default stable
       - run: cargo fmt --check
-      - run: cargo test --locked
-      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked --release
+      - run: cargo clippy --locked --release --all-targets -- -D warnings
       - run: cargo build --locked --release
+      - run: cargo bench --locked --bench workspace -- 1 25
+        if: runner.os == 'Linux'
       - shell: bash
         run: |
           cp target/release/git-yday${{ matrix.ext }} git-yday-${{ matrix.name }}${{ matrix.ext }}

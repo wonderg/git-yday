@@ -8,14 +8,22 @@ use std::{
     process::Command,
 };
 
-#[derive(Serialize)]
+#[derive(Serialize, serde::Deserialize, Default)]
 pub struct Repo {
     pub path: String,
     pub commits: Vec<Commit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<State>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metrics: Option<crate::dashboard::Metrics>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub github: Vec<String>,
 }
-#[derive(Serialize)]
+#[derive(Serialize, serde::Deserialize, Default)]
 pub struct Commit {
     pub hash: String,
+    pub committed_at: i64,
+    pub authored_at: i64,
     pub short: String,
     pub author: String,
     pub date: String,
@@ -94,7 +102,7 @@ pub fn discover(a: &Args) -> Result<Vec<PathBuf>> {
     Ok(found.into_iter().collect())
 }
 
-fn git(path: &Path) -> Command {
+pub fn git(path: &Path) -> Command {
     let mut cmd = Command::new("git");
     cmd.current_dir(path)
         .env("GIT_NO_LAZY_FETCH", "1")
@@ -105,7 +113,7 @@ fn git(path: &Path) -> Command {
         .args(["--no-pager", "-c", "color.ui=false"]);
     cmd
 }
-fn checked(cmd: &mut Command) -> Result<String> {
+pub fn checked(cmd: &mut Command) -> Result<String> {
     let out = cmd.output()?;
     if !out.status.success() {
         bail!("{}", String::from_utf8_lossy(&out.stderr).trim())
@@ -113,7 +121,7 @@ fn checked(cmd: &mut Command) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-pub fn scan(path: &Path, a: &Args) -> Result<Repo> {
+pub fn scan(path: &Path, a: &Args, cutoff: Option<i64>) -> Result<Repo> {
     if a.fetch {
         checked(git(path).args(["fetch", "--all"]))?;
     }
@@ -131,7 +139,9 @@ pub fn scan(path: &Path, a: &Args) -> Result<Repo> {
     } else {
         cmd.arg("--all");
     }
-    if let Some(s) = &a.since {
+    if let Some(ts) = cutoff {
+        cmd.arg(format!("--since=@{ts} +0000"));
+    } else if let Some(s) = &a.since {
         cmd.arg(format!("--since={s}"));
     }
     if let Some(s) = &a.until {
@@ -159,7 +169,7 @@ pub fn scan(path: &Path, a: &Args) -> Result<Repo> {
         a.date.as_deref().unwrap_or("relative")
     ))
     .arg(format!(
-        "--format=%x00%H%x00%h%x00%an%x00{date}%x00%s%x00{signature}%x00"
+        "--format=%x00%H%x00%ct%x00%at%x00%h%x00%an%x00{date}%x00%s%x00{signature}%x00"
     ))
     .arg(if a.stat { "--stat" } else { "--no-patch" })
     .arg("--");
@@ -168,6 +178,8 @@ pub fn scan(path: &Path, a: &Args) -> Result<Repo> {
     let mut commits = vec![];
     while let Some(hash) = fields.next() {
         let mut next = || fields.next().context("truncated git log");
+        let committed_at = next()?.parse()?;
+        let authored_at = next()?.parse()?;
         let short = next()?.into();
         let author = next()?.into();
         let date = next()?.into();
@@ -176,6 +188,8 @@ pub fn scan(path: &Path, a: &Args) -> Result<Repo> {
         let stats = next()?.trim_matches(['\r', '\n']);
         commits.push(Commit {
             hash: hash.into(),
+            committed_at,
+            authored_at,
             short,
             author,
             date,
@@ -187,5 +201,107 @@ pub fn scan(path: &Path, a: &Args) -> Result<Repo> {
     Ok(Repo {
         path: path.to_string_lossy().into_owned(),
         commits,
+        state: None,
+        metrics: None,
+        github: vec![],
     })
+}
+
+#[derive(Default, Serialize, serde::Deserialize)]
+pub struct State {
+    pub branch: String,
+    pub upstream: Option<String>,
+    pub ahead: usize,
+    pub behind: usize,
+    pub changes: usize,
+    pub conflicts: usize,
+    pub stashes: usize,
+    pub last: String,
+    pub time: i64,
+    pub branches: Vec<String>,
+}
+
+pub fn state(path: &Path, resume: bool) -> Result<State> {
+    let out = checked(git(path).args([
+        "--no-optional-locks",
+        "status",
+        "--porcelain=v2",
+        "--branch",
+        "--show-stash",
+        "-z",
+    ]))?;
+    let mut s = State::default();
+    let mut records = out.split('\0');
+    while let Some(row) = records.next() {
+        if let Some(branch) = row.strip_prefix("# branch.head ") {
+            s.branch = branch.into()
+        } else if let Some(upstream) = row.strip_prefix("# branch.upstream ") {
+            s.upstream = Some(upstream.into())
+        } else if let Some(ab) = row.strip_prefix("# branch.ab ") {
+            if let Some((a, b)) = ab.split_once(" -") {
+                s.ahead = a.parse()?;
+                s.behind = b.parse()?;
+            }
+        } else if let Some(n) = row.strip_prefix("# stash ") {
+            s.stashes = n.parse()?
+        } else if row.starts_with("u ") {
+            s.conflicts += 1
+        } else if row.starts_with(['1', '2', '?']) {
+            s.changes += 1;
+            if row.starts_with("2 ") {
+                records.next();
+            }
+        }
+    }
+    if resume {
+        let branches = checked(git(path).args([
+            "for-each-ref",
+            "--sort=-committerdate",
+            "--format=%(refname:short)%09%(upstream:track,nobracket)%09%(upstream)",
+            "refs/heads/",
+        ]))?;
+        for line in branches.lines() {
+            let mut fields = line.split('\t');
+            let name = fields.next().unwrap_or_default();
+            let track = fields.next().unwrap_or_default();
+            let remote = fields.next().unwrap_or_default();
+            if name != s.branch && (remote.is_empty() || track.contains("ahead") || track == "gone")
+            {
+                s.branches.push(format!(
+                    "{} ({})",
+                    name,
+                    if remote.is_empty() {
+                        "no upstream"
+                    } else {
+                        track
+                    }
+                ));
+            }
+        }
+        let last = git(path)
+            .args([
+                "log",
+                "-1",
+                "--format=%ct%x00%h %s",
+                "--no-show-signature",
+                "HEAD",
+                "--",
+            ])
+            .output()?;
+        if let Some((stamp, title)) = String::from_utf8_lossy(&last.stdout).split_once('\0') {
+            s.time = stamp.parse()?;
+            s.last = title.trim_end().into();
+        }
+    }
+    Ok(s)
+}
+
+pub fn label(repo: &Repo) -> String {
+    crate::clean(
+        &Path::new(&repo.path)
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy(),
+        false,
+    )
 }

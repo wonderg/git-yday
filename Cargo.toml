@@ -1,12 +1,17 @@
 [package]
 name = "git-yday"
-version = "0.4.0"
+version = "1.0.0"
 edition = "2021"
 description = "Parallel standup reports across local Git repositories"
 repository = "https://github.com/wonderg/git-yday"
 default-run = "git-yday"
 
 [dependencies]
+blake3 = "1"
+crossterm = "0.29"
+unicode-width = "0.2"
+git2 = { version = "0.20", default-features = false, features = ["vendored-libgit2"] }
+ureq = { version = "3", features = ["json"] }
 anyhow = "1"
 chrono = "0.4"
 clap = { version = "4.5", features = ["derive"] }
@@ -18,4 +23,8 @@ tempfile = "3"
 
 [[bench]]
 name = "compare"
+harness = false
+
+[[bench]]
+name = "workspace"
 harness = false

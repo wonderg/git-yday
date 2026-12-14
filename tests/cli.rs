@@ -9,6 +9,8 @@ fn call(dir: &Path, bin: &str, args: &[&str], code: i32) -> String {
             if cfg!(windows) { "NUL" } else { "/dev/null" },
         )
         .env("XDG_CONFIG_HOME", dir.join(".settings"))
+        .env("XDG_CACHE_HOME", dir.join(".cache"))
+        .env("XDG_STATE_HOME", dir.join(".state"))
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .output()
@@ -151,4 +153,104 @@ fn partial_failures() {
     fs::write(p.join("report"), "keep").unwrap();
     call(p, bin, &["-o", "report"], 1);
     assert_eq!(fs::read_to_string(p.join("report")).unwrap(), "keep");
+}
+#[test]
+fn incremental_history() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path();
+    repo(p);
+    let args = ["--cache", "-D", "unix", "--format", "json"];
+    assert_eq!(cli(p, &args), cli(p, &args));
+    let out = Command::new(env!("CARGO_BIN_EXE_git-yday"))
+        .current_dir(p)
+        .env("XDG_CONFIG_HOME", p.join(".settings"))
+        .env("XDG_CACHE_HOME", p.join(".cache"))
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .args(args)
+        .arg("--profile")
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("1 cache hits"),
+        "{out:?}"
+    );
+    git(p, &["config", "user.name", "Sam"]);
+    assert!(!cli(p, &args).contains("first"));
+    git(p, &["checkout", "-qb", "new"]);
+    git(p, &["commit", "-qm", "unique branch", "--allow-empty"]);
+    assert!(cli(p, &args).contains("unique branch"));
+    git(p, &["checkout", "-q", "main"]);
+    git(p, &["branch", "-D", "new"]);
+    assert!(!cli(p, &args).contains("unique branch"));
+    assert!(cli(p, &["--native", "-a", "all", "-s"]).contains("first"));
+    assert!(cli(p, &["--cache", "-A", "2099-01-01", "-s"]).is_empty());
+}
+#[test]
+fn checkpoint_and_calendar() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path();
+    repo(p);
+    assert!(cli(p, &["today", "--mark"]).contains("first"));
+    assert!(cli(p, &["--since-last", "-s", "--mark"]).is_empty());
+    assert!(cli(p, &["--since-last", "-s"]).is_empty());
+    git(p, &["commit", "-qm", "later", "--allow-empty"]);
+    let s = cli(p, &["--since-last", "--cache"]);
+    assert!(s.contains("later") && !s.contains("first"));
+    assert!(cli(p, &["yesterday", "-s"]).is_empty());
+    assert!(cli(p, &["last-week", "-s"]).is_empty());
+    assert!(cli(p, &["since", "2005-01-01"]).contains("first"));
+}
+#[test]
+fn activity_reports() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path();
+    repo(p);
+    fs::write(p.join("new.rs"), "test").unwrap();
+    git(p, &["add", "new.rs"]);
+    git(p, &["commit", "-qm", "<unsafe> @everyone"]);
+    fs::write(p.join("notes"), "changed").unwrap();
+    assert!(cli(p, &["resume", "--format", "text"]).contains("1 changed"));
+    let s = cli(p, &["standup", "--format", "html"]);
+    assert!(s.contains("&lt;unsafe&gt;") && !s.contains("<unsafe>") && s.contains("In progress"));
+    let d = cli(p, &["dashboard", "--format", "text"]);
+    assert!(d.contains("Rust 1") && d.contains("weekly"), "{d}");
+    for fmt in ["slack", "discord"] {
+        let text = cli(p, &["--format", fmt]);
+        assert!(!text.contains("@everyone") && !text.contains(&p.to_string_lossy().to_string()));
+    }
+    fs::write(p.join("template"), "Report {{date}}\n{{report}}").unwrap();
+    assert!(cli(p, &["--template", "template"]).starts_with("Report "));
+    assert!(cli(p, &["--stream"]).contains("first"));
+    git(p, &["worktree", "add", "-q", "--detach", "linked"]);
+    let msg = cli(p, &["standup", "-F", "-a", "all"]);
+    assert_eq!(msg.matches("<unsafe>").count(), 1);
+}
+#[test]
+fn workspace() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path();
+    repo(&p.join("src"));
+    cli(p, &["init"]);
+    assert!(p.join(".settings/git-yday/config.toml").is_file());
+    call(p, env!("CARGO_BIN_EXE_git-yday"), &["init"], 2);
+    fs::write(
+        p.join("work.toml"),
+        "[workspaces.team]\nroot='src'\nauthor='Sam'\ncache=true",
+    )
+    .unwrap();
+    let s = cli(p, &["--config", "work.toml", "--workspace", "team"]);
+    assert!(s.contains(" - second (") && !s.contains("first"));
+    assert!(cli(p, &["index", "src"]).is_empty());
+    call(
+        p,
+        env!("CARGO_BIN_EXE_git-yday"),
+        &["--cloud", "--model", "test"],
+        2,
+    );
 }
