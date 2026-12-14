@@ -20,10 +20,12 @@ The demo shows v0.1. To reproduce its first command on v0.4, use `git yday -a al
 
 Download a [release](https://github.com/wonderg/git-yday/releases/latest) for your platform and verify it against SHA256SUMS. Rename the executable to `git-yday` (Windows uses `git-yday.exe`) and put it on PATH. On macOS and Linux, make it executable with `chmod +x git-yday`. Git must be installed. Run `git yday -h` to check the installation.
 
-With Homebrew, add this repository as a tap and install the formula.
+Homebrew supports Apple silicon and x86-64 Linux. Review the [formula](Formula/git-yday.rb) before trusting it. Skip the trust command on older versions without tap trust.
 
 ```sh
 brew tap wonderg/git-yday https://github.com/wonderg/git-yday
+# On Homebrew versions that require trust, review Formula/git-yday.rb first.
+brew trust --formula wonderg/git-yday/git-yday
 brew install wonderg/git-yday/git-yday
 ```
 
