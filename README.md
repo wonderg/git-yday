@@ -68,16 +68,18 @@ git yday summarize --local --model gemma3:1b
 
 ## Install
 
-Download a [release](https://github.com/wonderg/git-yday/releases/latest) for your platform and verify it against SHA256SUMS. Rename the executable to `git-yday` (Windows uses `git-yday.exe`) and put it on PATH. On macOS and Linux, make it executable with `chmod +x git-yday`. Git must be installed. Run `git yday -h` to check the installation.
-
-Homebrew supports Apple silicon and x86-64 Linux. Review the [formula](Formula/git-yday.rb) before trusting it. Skip the trust command on older versions without tap trust.
+On Apple silicon macOS or x86-64 Linux, use the [Homebrew tap](https://github.com/wonderg/homebrew-tap).
 
 ```sh
-brew tap wonderg/git-yday https://github.com/wonderg/git-yday
-# On Homebrew versions that require trust, review Formula/git-yday.rb first.
-brew trust --formula wonderg/git-yday/git-yday
-brew install wonderg/git-yday/git-yday
+brew install wonderg/tap/git-yday
+git yday --version
 ```
+
+To update, run `brew upgrade wonderg/tap/git-yday`. The [formula](https://github.com/wonderg/homebrew-tap/blob/main/Formula/git-yday.rb) installs a prebuilt binary and Bash, Zsh and Fish completions. If a previous manual install takes precedence, check `type -a git-yday`.
+
+### Manual install
+
+Download a [release](https://github.com/wonderg/git-yday/releases/latest) for your platform and verify it against SHA256SUMS. Rename the executable to `git-yday` (Windows uses `git-yday.exe`) and put it on PATH. On macOS and Linux, make it executable with `chmod +x git-yday`. Git must be installed. Run `git yday -h` to check the installation.
 
 Or build from the checkout with stable Rust, a C toolchain, CMake and Git. The native reader bundles libgit2.
 
