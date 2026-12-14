@@ -1,17 +1,17 @@
 class GitYday < Formula
   desc "Generate standup reports across local Git repositories in parallel"
   homepage "https://github.com/wonderg/git-yday"
-  version "0.4.0"
+  version "1.0.0"
 
   on_macos do
     depends_on arch: :arm64
     url "https://github.com/wonderg/git-yday/releases/download/v#{version}/git-yday-macos-arm64", using: :nounzip
-    sha256 "42d3af5895b89b79ef1a67830399812c7335965aec0ea828746170a9279bd4fd"
+    sha256 "5bf67fedae5b5a3c37913f9285972b7dffe81341370b3cc7c4aacc3d370107ab"
   end
   on_linux do
     depends_on arch: :x86_64
     url "https://github.com/wonderg/git-yday/releases/download/v#{version}/git-yday-linux-x86_64", using: :nounzip
-    sha256 "efb9d8956b1769ff4103b4f17ffca77433f2a02a5009d39717024bc706e22d86"
+    sha256 "12b7c5aedc39c2696ec5917033836ac7185f3deb5c79288128979ffbd1e74b6c"
   end
 
   depends_on "git"

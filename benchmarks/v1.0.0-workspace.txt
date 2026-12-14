@@ -1,0 +1,7 @@
+macos aarch64 · git version 2.50.1 (Apple Git-155)
+9-run median wall time in ms · two days · per-repo identity · JSON
+repos   Git log    native   cache hit   cache fill (single)
+    1     58.11     11.12        9.01            56.79
+   25    119.84     15.79       11.89           134.63
+  100    414.79     32.17       18.00           504.16
+  500   1766.50    154.82       52.50          2111.31
