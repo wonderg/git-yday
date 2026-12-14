@@ -29,8 +29,9 @@ pub struct Workspace {
 #[command(
     version,
     about,
-    after_help = "Commands: standup, resume, dashboard, summarize, index, init, today, yesterday, last-week, since DATE.
-Examples: git yday standup ~/Code  |  git yday since Friday  |  git yday dashboard -d 30"
+    after_help = "Commands: standup, resume, dashboard, summarize, providers, index, init, today, yesterday, last-week, since DATE.
+Examples: git yday standup ~/Code  |  git yday since Friday  |  git yday dashboard -d 30
+AI: git yday providers  |  git yday summarize --preview  |  git yday summarize --provider gemma"
 )]
 #[serde(default, deny_unknown_fields)]
 pub struct Args {
@@ -116,7 +117,15 @@ pub struct Args {
     #[arg(long, requires = "model")]
     #[serde(skip)]
     pub cloud: bool,
-    /// Ollama model or explicit cloud model name
+    /// Summarize with local Gemma or send titles to a signed-in CLI (may use quota)
+    #[arg(long, value_enum, conflicts_with_all = ["local", "cloud"])]
+    #[serde(skip)]
+    pub provider: Option<crate::providers::Provider>,
+    /// Print the JSON list of commit titles without contacting a summary provider
+    #[arg(long, conflicts_with_all = ["mark", "github", "fetch", "template", "copy", "report", "output"])]
+    #[serde(skip)]
+    pub preview: bool,
+    /// Override the selected provider's default model
     #[arg(long)]
     #[serde(skip)]
     pub model: Option<String>,
@@ -245,6 +254,7 @@ impl Args {
                 | "resume"
                 | "dashboard"
                 | "summarize"
+                | "providers"
                 | "index"
                 | "init"
                 | "today"
@@ -298,8 +308,32 @@ impl Args {
         if a.open.is_some() && a.mode != "resume" {
             bail!("--open requires resume")
         }
-        if (a.local || a.cloud || a.model.is_some()) && a.mode != "summarize" {
+        if (a.local || a.cloud || a.provider.is_some() || a.model.is_some() || a.preview)
+            && a.mode != "summarize"
+        {
             bail!("AI options require summarize")
+        }
+        if a.mode == "providers" {
+            if a.root.is_some()
+                || a.workspace.is_some()
+                || a.mark
+                || a.fetch
+                || a.github
+                || a.copy
+                || a.report
+                || a.output.is_some()
+            {
+                bail!("run git yday providers without a workspace or report options")
+            }
+            return Ok(Some(a));
+        }
+        if a.model.as_ref().is_some_and(|s| {
+            s.is_empty()
+                || s.starts_with('-')
+                || s.len() > 256
+                || s.chars().any(|c| c.is_whitespace() || c.is_control())
+        }) {
+            bail!("invalid model name")
         }
         if a.mode == "index"
             && (a.fetch

@@ -254,3 +254,177 @@ fn workspace() {
         2,
     );
 }
+
+#[test]
+fn summary_preview_and_consent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path();
+    repo(p);
+    for provider in ["gemma", "ollama", "claude-code", "kimi", "codex"] {
+        let s = cli(p, &["summarize", "--preview", "--provider", provider, "-c"]);
+        let preview: Vec<String> = serde_json::from_str(&s).unwrap();
+        assert_eq!(preview, ["first"]);
+    }
+    let empty = cli(p, &["summarize", "--provider", "codex", "-A", "2099-01-01"]);
+    assert_eq!(empty.trim(), "No matching commits.");
+    fs::write(p.join("bad.toml"), "provider='codex'").unwrap();
+    for args in [
+        &["--provider", "claude"][..],
+        &["summarize", "--config", "bad.toml", "--preview"],
+        &["summarize", "--preview", "--mark"],
+        &["summarize", "--preview", "--fetch"],
+        &["summarize", "--preview", "--github"],
+        &["summarize", "--preview", "--model=--other"],
+        &[
+            "summarize",
+            "--preview",
+            "--cloud",
+            "--model",
+            "m",
+            "--provider",
+            "codex",
+        ],
+        &["summarize", "--preview", "--local", "--provider", "kimi"],
+        &["summarize", "--preview", "--provider", "unknown"],
+    ] {
+        call(p, env!("CARGO_BIN_EXE_git-yday"), args, 2);
+    }
+}
+
+#[cfg(unix)]
+mod provider_cli {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Output;
+
+    fn stub(bin: &Path, name: &str, body: &str) {
+        let path = bin.join(name);
+        fs::write(&path, format!("#!/bin/sh\nset -eu\n{body}\n")).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    fn invoke(p: &Path, name: &str, extra: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_git-yday"))
+            .current_dir(p)
+            .args(["summarize", "--no-config", "--provider", name])
+            .args(extra)
+            .env("HOME", p)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env(
+                "PATH",
+                format!(".:{}:/usr/bin:/bin", p.join("bin").display()),
+            )
+            .env("YDAY_CLOUD_KEY", "do-not-inherit")
+            .env("GITHUB_TOKEN", "do-not-inherit")
+            .env("ANTHROPIC_API_KEY", "do-not-inherit")
+            .env("OPENAI_API_KEY", "do-not-inherit")
+            .env("KIMI_API_KEY", "do-not-inherit")
+            .output()
+            .unwrap()
+    }
+
+    #[test]
+    fn signed_in_clis_receive_only_titles_without_argv_or_env_leaks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path();
+        repo(p);
+        git(
+            p,
+            &[
+                "commit",
+                "--allow-empty",
+                "-qm",
+                "untrusted ${base_prompt} $(touch BAD)",
+            ],
+        );
+        let bin = p.join("bin");
+        fs::create_dir(&bin).unwrap();
+        for name in ["codex", "claude", "kimi"] {
+            stub(p, name, "touch \"$HOME/bad-path\"; exit 1");
+            stub(
+                &bin,
+                name,
+                r#"
+[ "$PWD" != "$HOME" ] && [ ! -e .git ] || exit 1
+[ -z "${YDAY_CLOUD_KEY-}${GITHUB_TOKEN-}${ANTHROPIC_API_KEY-}${OPENAI_API_KEY-}${KIMI_API_KEY-}" ]
+case "$*" in *untrusted*|*first*) exit 1 ;; esac
+case "$*" in
+  'login status') exit 0 ;;
+  '--safe-mode auth status --json') echo '{"loggedIn":true,"email":"sensitive@example.org"}'; exit 0 ;;
+  '--version') echo 2.8.1; exit 0 ;;
+esac
+case "$*" in *'--model example'*) ;; *) exit 1 ;; esac
+echo "$PWD" > "$HOME/temp"
+case "$0" in
+  */codex)
+    case "$*" in *'-a never exec --ephemeral --ignore-user-config'*'--sandbox read-only'*'--disable shell_tool'*'--disable hooks'*) ;; *) exit 1 ;; esac
+    cat > "$HOME/data" ;;
+  */claude)
+    case "$*" in *'--safe-mode --restricted --tools  --strict-mcp-config'*'--no-session-persistence'*) ;; *) exit 1 ;; esac
+    cat > "$HOME/data" ;;
+  */kimi)
+    [ "$1" = "--agent-file" ] && [ "$3" = "--skills-dir" ] && [ -d "$4" ] || exit 1
+    grep -qx 'tools: \[\]' "$2"
+    grep -qx 'subagents: \[\]' "$2"
+    if grep -Fq '${base_prompt}' "$2"; then exit 1; fi
+    cp "$2" "$HOME/data"
+    echo '{"role":"assistant","content":"- Summarized."}'
+    echo '{"role":"meta","content":"private session ID"}'
+    exit 0 ;;
+esac
+printf '%s\n' '- Summarized.'
+"#,
+            );
+            let out = invoke(p, name, &["--model", "example", "--format", "json"]);
+            assert!(
+                out.status.success(),
+                "{name} {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(result, serde_json::json!({"summary":"- Summarized."}));
+            let data = fs::read_to_string(p.join("data")).unwrap();
+            let titles: Vec<String> = serde_json::from_str(data.lines().last().unwrap()).unwrap();
+            assert_eq!(titles, ["untrusted ${base_prompt} $(touch BAD)", "first"]);
+            assert!(!data.contains(p.to_str().unwrap()));
+            assert!(!p.join("BAD").exists() && !p.join("bad-path").exists());
+            assert!(!Path::new(fs::read_to_string(p.join("temp")).unwrap().trim()).exists());
+        }
+    }
+
+    #[test]
+    fn failed_auth_or_unsupported_cli_gets_no_prompt() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path();
+        repo(p);
+        let bin = p.join("bin");
+        fs::create_dir(&bin).unwrap();
+        for (name, check) in [
+            ("codex", "login status"),
+            ("claude", "--safe-mode auth status --json"),
+            ("kimi", "--version"),
+        ] {
+            stub(
+                &bin,
+                name,
+                &format!(
+                    r#"
+echo sensitive-account >&2
+[ "$*" = "{check}" ] || touch "$HOME/invoked"
+case "$0" in
+    */codex) exit 1 ;;
+    */claude) echo '{{"loggedIn":false,"email":"sensitive-account"}}' ;;
+    */kimi) echo 1.0.0 ;;
+esac"#
+                ),
+            );
+            let out = invoke(p, name, &["-o", "result"]);
+            assert!(!out.status.success());
+            assert!(out.stdout.is_empty());
+            assert!(!String::from_utf8_lossy(&out.stderr).contains("sensitive-account"));
+            assert!(!p.join("invoked").exists());
+            assert!(!p.join("result").exists());
+        }
+    }
+}

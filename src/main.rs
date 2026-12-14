@@ -1,6 +1,7 @@
 mod dashboard;
 mod integrations;
 mod options;
+mod providers;
 mod report;
 mod scan;
 mod store;
@@ -233,7 +234,9 @@ fn run(a: &Args) -> Result<bool> {
     if a.stream || a.mode == "index" {
         return Ok(failed);
     }
-    if failed && (a.output.is_some() || a.report || a.copy || a.cloud || a.open.is_some()) {
+    if failed
+        && (a.output.is_some() || a.report || a.copy || a.mode == "summarize" || a.open.is_some())
+    {
         return Ok(true);
     }
     let dest = a
@@ -296,6 +299,10 @@ fn launch() -> Result<bool> {
     }) else {
         return Ok(false);
     };
+    if a.mode == "providers" {
+        providers::status();
+        return Ok(false);
+    }
     a.start = chrono::Utc::now().timestamp();
     if a.since_last {
         let m: store::Mark = serde_json::from_slice(

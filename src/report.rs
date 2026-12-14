@@ -120,6 +120,11 @@ fn wrap(text: &str, fmt: Format) -> String {
     }
 }
 pub fn render(w: &mut impl Write, repos: &[Repo], a: &Args, tty: bool) -> Result<()> {
+    if a.preview {
+        serde_json::to_writer_pretty(&mut *w, &integrations::subjects(repos))?;
+        writeln!(w)?;
+        return Ok(());
+    }
     let fmt = a.format.unwrap_or(Format::Text);
     if fmt == Format::Json {
         if a.mode == "summarize" {
